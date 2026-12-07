@@ -1,0 +1,946 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PDF Defter</title>
+<meta name="description" content="PDF dosyanı sürükle bırak, gerçek bir kitap gibi sayfalarını çevirerek oku. Ücretsiz, kurulum yok, dosyan bilgisayarından çıkmaz.">
+<meta name="theme-color" content="#07080c">
+<meta property="og:type" content="website">
+<meta property="og:title" content="PDF Defter">
+<meta property="og:description" content="PDF dosyanı sürükle bırak, gerçek bir kitap gibi sayfalarını çevirerek oku. Ücretsiz, dosyan bilgisayarından çıkmaz.">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2714%27 fill=%27%2314182a%27/%3E%3Cpath d=%27M32 16c-6-4-14-5-22-3v34c8-2 16-1 22 3z%27 fill=%27%23f4ecdc%27/%3E%3Cpath d=%27M32 16c6-4 14-5 22-3v34c-8-2-16-1-22 3z%27 fill=%27%23f3c677%27/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg-0: #07080c;
+    --bg-1: #141824;
+    --ink: #eef0f6;
+    --ink-dim: #9aa1b5;
+    --accent: #f3c677;
+    --glass: rgba(22, 26, 38, .62);
+    --glass-line: rgba(255, 255, 255, .09);
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body {
+    background: var(--bg-0);
+    color: var(--ink);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  /* Sahne arka planı: spot ışık + vinyet */
+  .stage-bg {
+    position: fixed; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(ellipse 55% 48% at 50% 42%, rgba(255, 214, 150, .13), transparent 70%),
+      radial-gradient(ellipse 90% 80% at 50% 40%, #1a1f2e 0%, #0c0e15 55%, var(--bg-0) 100%);
+  }
+  .stage-bg::after {
+    content: ""; position: absolute; inset: 0; opacity: .05;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #gl.grab { cursor: grab; }
+  #gl.grabbing { cursor: grabbing; }
+
+  /* Bırakma ekranı */
+  .drop {
+    position: fixed; inset: 0; display: grid; place-items: center; padding: 16px;
+    transition: opacity .5s ease, visibility .5s;
+  }
+  .drop.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+  .drop-card {
+    width: min(460px, 100%); padding: 44px 32px 36px; text-align: center;
+    border: 1.5px dashed rgba(243, 198, 119, .35); border-radius: 22px;
+    background: linear-gradient(180deg, rgba(30, 35, 50, .55), rgba(16, 19, 28, .55));
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .06);
+    transition: transform .3s cubic-bezier(.2, .8, .2, 1), border-color .3s, background .3s;
+  }
+  body.dragover .drop-card {
+    transform: scale(1.03); border-color: var(--accent);
+    background: linear-gradient(180deg, rgba(60, 50, 32, .6), rgba(24, 22, 20, .6));
+  }
+  .book-icon { width: 92px; height: 72px; margin: 0 auto 22px; display: block; animation: float 4s ease-in-out infinite; }
+  @keyframes float { 50% { transform: translateY(-6px); } }
+  .drop h1 { margin: 0 0 8px; font-size: 22px; font-weight: 650; letter-spacing: -.01em; }
+  .drop p { margin: 0 0 24px; color: var(--ink-dim); }
+  .btn-primary {
+    appearance: none; border: 0; cursor: pointer; font: inherit; font-weight: 600;
+    padding: 11px 22px; border-radius: 999px; color: #1b1407;
+    background: linear-gradient(180deg, #f8d595, #e9b45e);
+    box-shadow: 0 6px 20px rgba(233, 180, 94, .3), inset 0 1px 0 rgba(255, 255, 255, .5);
+    transition: transform .15s, box-shadow .15s;
+  }
+  .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 10px 26px rgba(233, 180, 94, .4), inset 0 1px 0 rgba(255, 255, 255, .5); }
+  .btn-primary:focus-visible, .icon-btn:focus-visible, .thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .drop small { display: block; margin-top: 18px; color: #6d7488; font-size: 12.5px; }
+  .error { color: #ff9a8a !important; margin-top: 14px !important; margin-bottom: 0 !important; min-height: 1em; }
+
+  /* Yükleniyor */
+  .loader {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    display: none; flex-direction: column; align-items: center; gap: 14px; color: var(--ink-dim);
+  }
+  .loader.on { display: flex; }
+  .spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .1); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Üst çubuk */
+  .bar {
+    position: fixed; left: 50%; top: max(14px, env(safe-area-inset-top)); transform: translate(-50%, -12px);
+    display: flex; align-items: center; gap: 4px; padding: 6px;
+    max-width: calc(100% - 32px);
+    background: var(--glass); border: 1px solid var(--glass-line); border-radius: 999px;
+    backdrop-filter: blur(16px) saturate(1.3); -webkit-backdrop-filter: blur(16px) saturate(1.3);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+    opacity: 0; pointer-events: none; transition: opacity .5s ease .2s, transform .5s ease .2s;
+  }
+  body.ready .bar { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  /* Tam ekran: çubuk gizli, fare üste gelince görünür */
+  body.fs.ready .bar { opacity: 0; transform: translate(-50%, -12px); pointer-events: none; transition-delay: 0s; }
+  body.fs.ready.bar-on .bar { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  body.fs .hint { display: none; }
+  .icon-btn {
+    appearance: none; border: 0; background: transparent; color: var(--ink); cursor: pointer;
+    width: 38px; height: 38px; border-radius: 999px; display: grid; place-items: center; flex: none;
+    transition: background .15s, opacity .15s;
+  }
+  .icon-btn:hover { background: rgba(255, 255, 255, .08); }
+  .icon-btn:disabled { opacity: .3; cursor: default; background: transparent; }
+  .icon-btn.active { color: var(--accent); }
+  .icon-btn svg { width: 19px; height: 19px; }
+  .sep { width: 1px; height: 20px; background: var(--glass-line); margin: 0 4px; flex: none; }
+  .title {
+    max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding: 0 8px; color: var(--ink-dim); font-size: 13.5px;
+  }
+  .counter { min-width: 84px; text-align: center; font-variant-numeric: tabular-nums; font-size: 13.5px; font-weight: 600; padding: 0 4px; }
+  @media (max-width: 560px) { .title, .sep.t { display: none; } }
+  @media (max-width: 420px) { #btnFirst, #btnLast { display: none; } .counter { min-width: 64px; } .icon-btn { width: 36px; } }
+
+  .hint {
+    position: fixed; left: 50%; transform: translateX(-50%); bottom: 24px;
+    color: var(--ink-dim); font-size: 13px; padding: 7px 14px; border-radius: 999px;
+    background: rgba(10, 12, 18, .55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    opacity: 0; transition: opacity .6s; pointer-events: none; white-space: nowrap;
+  }
+  .hint.on { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .book-icon { animation: none; } }
+</style>
+</head>
+<body>
+<div class="stage-bg"></div>
+<canvas id="gl" aria-label="PDF defter görünümü"></canvas>
+
+<section class="drop" id="drop">
+  <div class="drop-card">
+    <svg class="book-icon" viewBox="0 0 92 72" fill="none" aria-hidden="true">
+      <path d="M46 14C36 7 20 6 6 9v54c14-3 30-2 40 5V14Z" fill="#f4ecdc"/>
+      <path d="M46 14c10-7 26-8 40-5v54c-14-3-30-2-40 5V14Z" fill="#e7dcc6"/>
+      <path d="M46 14c6-9 18-13 30-12v52c-12-1-24 3-30 12" fill="#fffaf0" opacity=".9"/>
+      <path d="M14 22h22M14 30h24M14 38h18M56 24h12M56 32h16" stroke="#c9b896" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M46 14v54" stroke="#b9a582" stroke-width="1.5"/>
+    </svg>
+    <h1>PDF'ini buraya bırak</h1>
+    <p>Defter gibi açılsın, sayfaları köşesinden tutup çevir.</p>
+    <button class="btn-primary" id="pick" type="button">Dosya seç</button>
+    <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+    <p class="error" id="err" role="alert"></p>
+    <small>Dosyan bilgisayarından çıkmaz, her şey tarayıcında çalışır.</small>
+  </div>
+</section>
+
+<div class="loader" id="loader" role="status"><div class="spinner"></div><span id="loaderText">PDF açılıyor…</span></div>
+
+<nav class="bar" aria-label="Defter kontrolleri">
+  <button class="icon-btn" id="btnOpen" type="button" title="Başka PDF aç" aria-label="Başka PDF aç">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+  </button>
+  <span class="title" id="title"></span>
+  <span class="sep t"></span>
+  <button class="icon-btn" id="btnFirst" type="button" title="Başa dön (Home)" aria-label="Başa dön">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 18-6-6 6-6M7 6v12"/></svg>
+  </button>
+  <button class="icon-btn" id="btnPrev" type="button" title="Önceki sayfa (←)" aria-label="Önceki sayfa">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+  </button>
+  <span class="counter" id="counter" aria-live="polite"></span>
+  <button class="icon-btn" id="btnNext" type="button" title="Sonraki sayfa (→)" aria-label="Sonraki sayfa">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+  </button>
+  <button class="icon-btn" id="btnLast" type="button" title="Sona git (End)" aria-label="Sona git">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 18 6-6-6-6M17 6v12"/></svg>
+  </button>
+  <span class="sep"></span>
+  <button class="icon-btn" id="btnFull" type="button" title="Tam ekran (F)" aria-label="Tam ekran">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+  </button>
+</nav>
+
+<div class="hint" id="hint">Sayfanın kenarından tut ve sürükle · ← → tuşları da çalışır</div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.379/build/pdf.min.mjs';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.379/build/pdf.worker.min.mjs';
+
+/* ------------------------------------------------------------------ *
+ *  Temel kurulum
+ * ------------------------------------------------------------------ */
+const $ = (id) => document.getElementById(id);
+const canvas = $('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x000000, 0);
+const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(16, 1, 0.5, 200);
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.6);
+keyLight.position.set(-1.5, 2.5, 4);
+scene.add(keyLight);
+
+const book = new THREE.Group();
+scene.add(book);
+
+const SEG_X = 44, SEG_Y = 22;
+const PAPER = new THREE.Color('#f6f2ea');
+const LIGHT_DIR = new THREE.Vector3(-0.35, 0.55, 1).normalize();
+
+// Ortak gölge bilgisi (çevrilen sayfanın alttakilere düşen gölgesi)
+const shared = {
+  uShadowTip: { value: 0 },
+  uShadowAmt: { value: 0 },
+  uPageW: { value: 1 },
+};
+
+const blankTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 4;
+  const g = c.getContext('2d'); g.fillStyle = '#f6f2ea'; g.fillRect(0, 0, 4, 4);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+
+const vert = /* glsl */`
+  varying vec2 vUv;
+  varying vec3 vNormal;
+  varying vec3 vPos;
+  void main() {
+    vUv = uv;
+    vNormal = normal;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vPos = position;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+const frag = /* glsl */`
+  uniform sampler2D uFront;
+  uniform sampler2D uBack;
+  uniform float uMoving;
+  uniform float uShadowTip;
+  uniform float uShadowAmt;
+  uniform float uPageW;
+  uniform vec3 uLight;
+  varying vec2 vUv;
+  varying vec3 vNormal;
+  varying vec3 vPos;
+  void main() {
+    bool front = gl_FrontFacing;
+    vec3 n = normalize(vNormal) * (front ? 1.0 : -1.0);
+    vec2 uv = front ? vUv : vec2(1.0 - vUv.x, vUv.y);
+    vec4 tex = front ? texture2D(uFront, uv) : texture2D(uBack, uv);
+
+    // Yumuşak ışık + kâğıt parlaması
+    float diff = max(dot(n, uLight), 0.0);
+    float light = 0.42 + 0.62 * diff;
+    vec3 h = normalize(uLight + vec3(0.0, 0.0, 1.0));
+    float spec = pow(max(dot(n, h), 0.0), 28.0) * 0.07;
+
+    // Cilt yeri (gutter) gölgesi: sırta yaklaştıkça koyulaşır
+    float s = vUv.x;                      // 0 = sırt, 1 = dış kenar
+    float gutter = 1.0 - 0.38 * exp(-s * 16.0) - 0.08 * exp(-s * 4.0);
+    // Dış kenarda hafif kararma
+    gutter *= 1.0 - 0.06 * smoothstep(0.93, 1.0, s);
+
+    // Çevrilen sayfanın alttaki sayfalara düşen gölgesi
+    float shadow = 1.0;
+    if (uMoving < 0.5 && uShadowAmt > 0.001) {
+      float x = vPos.x;
+      float tip = uShadowTip;
+      if (x * tip > 0.0) {
+        float ax = abs(x), at = abs(tip);
+        float edge = 1.0 - smoothstep(at - 0.02 * uPageW, at + 0.32 * uPageW, ax);
+        float core = smoothstep(0.0, at + 0.001, ax);
+        shadow = 1.0 - uShadowAmt * edge * (0.55 + 0.45 * core);
+      }
+    }
+
+    vec3 col = tex.rgb * light * gutter * shadow + spec;
+    gl_FragColor = vec4(col, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
+
+/* ------------------------------------------------------------------ *
+ *  Durum
+ * ------------------------------------------------------------------ */
+let pdf = null, numPages = 0, nLeaves = 0;
+let W = 1, H = 1.4, EPS = 0.003;
+let k = 0;                       // çevrilmiş yaprak sayısı (mantıksal)
+let leaves = [];
+let hiTex = new Map();           // sayfa -> yüksek çözünürlüklü doku
+let thumbTex = new Map();        // sayfa -> küçük resim dokusu
+let thumbCanvases = new Map();
+let loadToken = 0;
+let offsetX = 0, leftOpen = 0, rightOpen = 1;
+let stackL = 0, stackR = 0;
+const blocks = {};
+
+/* ------------------------------------------------------------------ *
+ *  Yaprak (sheet) — bükülebilen sayfa
+ * ------------------------------------------------------------------ */
+function createLeaf(i) {
+  const geo = new THREE.PlaneGeometry(W, H, SEG_X, SEG_Y);
+  geo.translate(W / 2, 0, 0);
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: vert,
+    fragmentShader: frag,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uFront: { value: blankTex },
+      uBack: { value: blankTex },
+      uMoving: { value: 0 },
+      uLight: { value: LIGHT_DIR },
+      uShadowTip: shared.uShadowTip,
+      uShadowAmt: shared.uShadowAmt,
+      uPageW: shared.uPageW,
+    },
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  book.add(mesh);
+  return {
+    i, mesh, geo, mat,
+    t: 0, dir: 1, dirBlend: 1, grabV: -0.5,
+    peel: 0, peelTarget: 0, peelV: 0, skew: 0,
+    anim: null, dragging: false,
+    lastShape: '',
+  };
+}
+
+function leafFrontPage(i) { return 2 * i + 1; }
+function leafBackPage(i) { return 2 * i + 2; }
+
+function texFor(p) {
+  if (p < 1 || p > numPages) return blankTex;
+  return hiTex.get(p) || thumbTex.get(p) || blankTex;
+}
+function refreshLeafTextures() {
+  for (const L of leaves) {
+    L.mat.uniforms.uFront.value = texFor(leafFrontPage(L.i));
+    L.mat.uniforms.uBack.value = texFor(leafBackPage(L.i));
+  }
+}
+
+const zR = (i) => (nLeaves - 1 - i) * EPS;
+const zL = (i) => i * EPS;
+// Hızlı kalkış, yumuşak iniş
+const ease = (x) => 0.55 * (1 - Math.pow(1 - x, 3)) + 0.45 * (0.5 - 0.5 * Math.cos(Math.PI * x));
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+// Sayfa şeklini hesaplar: her satır, sırttan dış kenara doğru açısı değişen bir eğri
+function shapeLeaf(L, tEff) {
+  const pos = L.geo.attributes.position;
+  const sinT = Math.sin(Math.PI * tEff);
+  const db = (L.dirBlend + 1) / 2;                       // 1 = ileri, 0 = geri
+  const dir = L.dirBlend;
+  const u = db * tEff + (1 - db) * (1 - tEff);           // hareket yönündeki ilerleme
+  const spine = Math.PI * tEff;
+  // Kalkarken uç önde (parmakla kaldırılmış), düşerken hava yüzünden geride kalır
+  const wave = 0.6 * Math.sin(2 * Math.PI * u);
+  const bow = 0.3 * sinT;
+  const bend = dir * (wave - bow);
+  const skew = L.skew * 0.45 * sinT;                     // sadece sürüklerken hafif çapraz
+  const peel = L.peel * 9;                               // köşe kıvrılma önizlemesi (radyan)
+  const baseZ = zR(L.i) + (zL(L.i) - zR(L.i)) * tEff;
+  const ds = W / SEG_X;
+  let idx = 0;
+  for (let r = 0; r <= SEG_Y; r++) {
+    const v = 0.5 - r / SEG_Y;                           // +0.5 üst, -0.5 alt
+    const near = 0.5 - Math.abs(v - L.grabV);            // tutulan noktaya yakınlık
+    const rowBend = bend + dir * skew * near;
+    const rowPeel = dir * peel * clamp(1 - Math.abs(v - L.grabV) * 1.6, 0, 1);
+    let x = 0, z = 0;
+    const y = v * H;
+    for (let c = 0; c <= SEG_X; c++) {
+      if (c > 0) {
+        const s = (c - 0.5) / SEG_X;
+        const a = clamp(spine + rowBend * Math.pow(s, 1.25) + rowPeel * Math.pow(s, 3), 0, Math.PI);
+        x += Math.cos(a) * ds;
+        z += Math.sin(a) * ds;
+      }
+      pos.setXYZ(idx++, x, y, baseZ + z);
+    }
+  }
+  pos.needsUpdate = true;
+  L.geo.computeVertexNormals();
+  return x_tipMid(L, pos);
+}
+function x_tipMid(L, pos) {
+  const mid = Math.floor(SEG_Y / 2) * (SEG_X + 1) + SEG_X;
+  return pos.getX(mid);
+}
+
+/* ------------------------------------------------------------------ *
+ *  Kitap blokları (sayfa kalınlığı) ve kapaklar
+ * ------------------------------------------------------------------ */
+function buildBlocks() {
+  for (const key of Object.keys(blocks)) { book.remove(blocks[key]); blocks[key].geometry.dispose(); }
+  const edgeCanvas = document.createElement('canvas');
+  edgeCanvas.width = 8; edgeCanvas.height = 256;
+  const g = edgeCanvas.getContext('2d');
+  for (let y = 0; y < 256; y++) {
+    const v = 226 + Math.round(Math.random() * 22);
+    g.fillStyle = `rgb(${v},${v - 6},${v - 18})`; g.fillRect(0, y, 8, 1);
+  }
+  const edgeTex = new THREE.CanvasTexture(edgeCanvas);
+  edgeTex.colorSpace = THREE.SRGBColorSpace;
+  edgeTex.wrapS = edgeTex.wrapT = THREE.RepeatWrapping;
+  const paperMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: edgeTex, roughness: 0.9 });
+  const coverMat = new THREE.MeshStandardMaterial({ color: 0x1b2131, roughness: 0.55, metalness: 0.1 });
+
+  const mk = (geo, mat) => { const m = new THREE.Mesh(geo, mat); book.add(m); return m; };
+  const blockGeo = new THREE.BoxGeometry(W * 0.992, H * 0.988, 1);
+  blockGeo.translate(W * 0.992 / 2, 0, 0.5);
+  blocks.r = mk(blockGeo, paperMat);
+  const blockGeoL = blockGeo.clone(); blockGeoL.scale(-1, 1, 1);
+  blocks.l = mk(blockGeoL, paperMat);
+
+  const cw = W + 0.035 * W, ch = H + 0.05 * W, cd = 0.022 * W;
+  const coverGeo = new THREE.BoxGeometry(cw, ch, cd);
+  coverGeo.translate(cw / 2, 0, -cd / 2 - 0.002);
+  blocks.cr = mk(coverGeo, coverMat);
+  const coverGeoL = coverGeo.clone(); coverGeoL.scale(-1, 1, 1);
+  blocks.cl = mk(coverGeoL, coverMat);
+  // sırt
+  const spineGeo = new THREE.CylinderGeometry(cd * 0.9, cd * 0.9, ch, 20, 1, false, Math.PI, Math.PI);
+  spineGeo.rotateZ(0); spineGeo.translate(0, 0, -cd / 2 - 0.002);
+  blocks.sp = mk(spineGeo, coverMat);
+
+  // zemin gölgesi
+  const sc = document.createElement('canvas'); sc.width = sc.height = 256;
+  const sg = sc.getContext('2d');
+  const grd = sg.createRadialGradient(128, 128, 10, 128, 128, 128);
+  grd.addColorStop(0, 'rgba(0,0,0,0.75)'); grd.addColorStop(0.6, 'rgba(0,0,0,0.3)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
+  sg.fillStyle = grd; sg.fillRect(0, 0, 256, 256);
+  const shTex = new THREE.CanvasTexture(sc);
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false }));
+  shadow.position.z = -0.12 * W;
+  shadow.renderOrder = -1;
+  blocks.shadow = shadow; book.add(shadow);
+}
+
+/* ------------------------------------------------------------------ *
+ *  PDF yükleme
+ * ------------------------------------------------------------------ */
+async function openPdf(data, name) {
+  const token = ++loadToken;
+  $('err').textContent = '';
+  $('loader').classList.add('on');
+  $('loaderText').textContent = 'PDF açılıyor…';
+  $('drop').classList.add('hidden');
+  try {
+    const doc = await pdfjsLib.getDocument({ data }).promise;
+    if (token !== loadToken) return;
+    const first = await doc.getPage(1);
+    const vp = first.getViewport({ scale: 1 });
+    resetBook();
+    pdf = doc; numPages = doc.numPages;
+    nLeaves = Math.ceil(numPages / 2);
+    H = 1.4; W = H * (vp.width / vp.height);
+    EPS = Math.min(0.0015, 0.02 * W / Math.max(1, nLeaves));   // ince yığın: iki sayfa aynı boyda görünsün
+    shared.uPageW.value = W;
+    k = 0; offsetX = -W / 2; leftOpen = 0; rightOpen = 1;
+    stackL = 0; stackR = nLeaves * EPS;
+    leaves = Array.from({ length: nLeaves }, (_, i) => createLeaf(i));
+    buildBlocks();
+    $('title').textContent = name || 'Belge';
+    document.title = (name ? name.replace(/\.pdf$/i, '') + ' · ' : '') + 'PDF Defter';
+    fitCamera();
+    await renderQueueFor(k, token, true);
+    if (token !== loadToken) return;
+    $('loader').classList.remove('on');
+    document.body.classList.add('ready');
+    updateUI();
+    showHint();
+    // arka planda küçük resimler
+    renderAllThumbs(token);
+  } catch (e) {
+    console.error(e);
+    if (token !== loadToken) return;
+    $('loader').classList.remove('on');
+    $('drop').classList.remove('hidden');
+    $('err').textContent = 'Bu dosya açılamadı. Geçerli bir PDF olduğundan emin ol.';
+  }
+}
+
+function resetBook() {
+  for (const L of leaves) { book.remove(L.mesh); L.geo.dispose(); L.mat.dispose(); }
+  leaves = [];
+  for (const t of hiTex.values()) t.dispose();
+  for (const t of thumbTex.values()) t.dispose();
+  hiTex.clear(); thumbTex.clear(); thumbCanvases.clear();
+  renderQueue.length = 0;
+  if (pdf) { pdf.destroy(); pdf = null; }
+  document.body.classList.remove('ready');
+}
+
+/* Sayfa çizimi: tek seferde bir sayfa, öncelik sırasına göre */
+const renderQueue = [];
+let rendering = false;
+
+function pageTargetHeight() {
+  const h = renderer.domElement.height;
+  return Math.round(clamp(h * 1.15, 1400, Math.min(2600, renderer.capabilities.maxTextureSize)));
+}
+
+async function renderPageCanvas(p, targetH) {
+  const page = await pdf.getPage(p);
+  const vp1 = page.getViewport({ scale: 1 });
+  const scale = targetH / vp1.height;
+  const vp = page.getViewport({ scale });
+  const c = document.createElement('canvas');
+  c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  const g = c.getContext('2d', { alpha: false });
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+  await page.render({ canvasContext: g, viewport: vp }).promise;
+  page.cleanup();
+  return c;
+}
+
+function makeTex(c) {
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = maxAniso;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  return t;
+}
+
+function neededPages(kk) {
+  const out = [];
+  const center = 2 * kk + 0.5;
+  for (let p = 2 * kk - 5; p <= 2 * kk + 6; p++) if (p >= 1 && p <= numPages) out.push(p);
+  out.sort((a, b) => Math.abs(a - center) - Math.abs(b - center));
+  return out;
+}
+
+async function renderQueueFor(kk, token, waitFirst) {
+  const need = neededPages(kk);
+  // uzaktaki dokuları serbest bırak
+  for (const [p, t] of hiTex) {
+    if (p < 2 * kk - 9 || p > 2 * kk + 10) { t.dispose(); hiTex.delete(p); }
+  }
+  renderQueue.length = 0;
+  for (const p of need) if (!hiTex.has(p)) renderQueue.push(p);
+  refreshLeafTextures();
+  const run = pump(token);
+  if (waitFirst) {
+    // ilk görünen sayfa(lar) hazır olana dek bekle
+    const firstVisible = need.slice(0, 1);
+    while (token === loadToken && firstVisible.some((p) => !hiTex.has(p))) await new Promise((r) => setTimeout(r, 30));
+  }
+  return run;
+}
+
+async function pump(token) {
+  if (rendering) return;
+  rendering = true;
+  try {
+    while (renderQueue.length && token === loadToken) {
+      const p = renderQueue.shift();
+      if (hiTex.has(p)) continue;
+      const c = await renderPageCanvas(p, pageTargetHeight());
+      if (token !== loadToken) return;
+      hiTex.set(p, makeTex(c));
+      refreshLeafTextures();
+    }
+  } catch (e) { console.warn('Sayfa çizilemedi', e); }
+  finally { rendering = false; }
+}
+
+/* Düşük çözünürlüklü yedek dokular (hızlı atlamalarda boş sayfa görünmesin) */
+async function renderAllThumbs(token) {
+  for (let p = 1; p <= numPages; p++) {
+    if (token !== loadToken) return;
+    while (rendering && token === loadToken) await new Promise((r) => setTimeout(r, 60));
+    try {
+      const c = await renderPageCanvas(p, 320);
+      if (token !== loadToken) return;
+      const t = makeTex(c); thumbTex.set(p, t);
+      if (!hiTex.has(p)) refreshLeafTextures();
+    } catch (e) { console.warn(e); }
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ *  Gezinme
+ * ------------------------------------------------------------------ */
+function animateLeaf(L, to, delay = 0, dur) {
+  const from = L.t;
+  const d = dur ?? (0.28 + 0.62 * Math.abs(to - from));
+  L.anim = { from, to, start: performance.now() + delay, dur: d * 1000 };
+}
+
+function next() {
+  if (k >= nLeaves || dragState) return;
+  const L = leaves[k];
+  L.dir = 1; L.grabV = -0.5; L.peelTarget = 0;
+  animateLeaf(L, 1);
+  k++; onSpreadChange();
+}
+function prev() {
+  if (k <= 0 || dragState) return;
+  const L = leaves[k - 1];
+  L.dir = -1; L.grabV = -0.5; L.peelTarget = 0;
+  animateLeaf(L, 0);
+  k--; onSpreadChange();
+}
+function goTo(target) {
+  target = clamp(target, 0, nLeaves);
+  if (target === k || dragState) return;
+  const count = Math.abs(target - k);
+  const step = Math.min(90, 700 / count);
+  if (target > k) {
+    for (let i = k, n = 0; i < target; i++, n++) {
+      const L = leaves[i]; L.dir = 1; L.grabV = -0.5;
+      animateLeaf(L, 1, n * step, count > 3 ? 0.75 : undefined);
+    }
+  } else {
+    for (let i = k - 1, n = 0; i >= target; i--, n++) {
+      const L = leaves[i]; L.dir = -1; L.grabV = -0.5;
+      animateLeaf(L, 0, n * step, count > 3 ? 0.75 : undefined);
+    }
+  }
+  k = target; onSpreadChange();
+}
+
+function onSpreadChange() {
+  updateUI();
+  renderQueueFor(k, loadToken, false);
+}
+
+function updateUI() {
+  const left = 2 * k, right = 2 * k + 1;
+  const pages = [left, right].filter((p) => p >= 1 && p <= numPages);
+  $('counter').textContent = pages.length ? `${pages.join('–')} / ${numPages}` : '';
+  $('btnPrev').disabled = $('btnFirst').disabled = k <= 0;
+  $('btnNext').disabled = $('btnLast').disabled = k >= nLeaves;
+}
+
+let hintTimer;
+function showHint() {
+  const h = $('hint'); h.classList.add('on');
+  clearTimeout(hintTimer); hintTimer = setTimeout(() => h.classList.remove('on'), 4200);
+}
+
+/* ------------------------------------------------------------------ *
+ *  Sürükleme ve fare etkileşimi
+ * ------------------------------------------------------------------ */
+const ray = new THREE.Raycaster();
+const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+const ndc = new THREE.Vector2();
+const hitP = new THREE.Vector3();
+let dragState = null;
+let pointerNdc = new THREE.Vector2(0, 0);
+let hoverLeaf = null;
+
+function toBook(e) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  if (!ray.ray.intersectPlane(plane, hitP)) return null;
+  return { x: hitP.x - book.position.x, y: hitP.y - book.position.y };
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (!pdf || e.button !== 0) return;
+  const p = toBook(e); if (!p) return;
+  if (Math.abs(p.y) > H / 2 + 0.05 || Math.abs(p.x) > W + 0.05) return;
+  let L, dir;
+  if (p.x >= 0 && k < nLeaves) { L = leaves[k]; dir = 1; }
+  else if (p.x < 0 && k > 0) { L = leaves[k - 1]; dir = -1; }
+  else return;
+  L.anim = null; L.dragging = true; L.dir = dir;
+  L.grabV = clamp(p.y / H, -0.5, 0.5);
+  const tStart = L.t;
+  L.peelTarget = 0;
+  dragState = { L, dir, x0: p.x, tStart, target: tStart, cx: e.clientX, cy: e.clientY, time: performance.now(), moved: false, hist: [{ t: tStart, time: performance.now() }] };
+  canvas.setPointerCapture(e.pointerId);
+  canvas.classList.add('grabbing');
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  pointerNdc.set((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1);
+  if (!pdf) return;
+  const p = toBook(e);
+  if (dragState) {
+    if (!p) return;
+    const d = dragState;
+    if (Math.hypot(e.clientX - d.cx, e.clientY - d.cy) > 5) d.moved = true;
+    let t;
+    if (d.dir > 0) t = d.tStart + ((d.x0 - p.x) / (d.x0 + W)) * (1 - d.tStart);
+    else t = d.tStart - ((p.x - d.x0) / (W - d.x0)) * d.tStart;
+    d.target = clamp(t, 0, 1);
+    d.L.grabV += (clamp(p.y / H, -0.5, 0.5) - d.L.grabV) * 0.3;
+    const now = performance.now();
+    d.hist.push({ t: d.target, time: now });
+    while (d.hist.length > 2 && now - d.hist[0].time > 120) d.hist.shift();
+    return;
+  }
+  // köşe kıvrılma önizlemesi
+  let want = null;
+  if (p && Math.abs(p.y) < H / 2) {
+    if (p.x > W * 0.78 && p.x < W * 1.05 && k < nLeaves) want = leaves[k];
+    else if (p.x < -W * 0.78 && p.x > -W * 1.05 && k > 0) want = leaves[k - 1];
+  }
+  if (hoverLeaf && hoverLeaf !== want) hoverLeaf.peelTarget = 0;
+  if (want && !want.anim && (want.t === 0 || want.t === 1)) {
+    want.peelTarget = 0.07;
+    want.grabV = clamp(p.y / H, -0.5, 0.5);
+    want.dir = want.t === 0 ? 1 : -1;
+    hoverLeaf = want;
+  } else hoverLeaf = null;
+  canvas.classList.toggle('grab', !!(p && Math.abs(p.y) < H / 2 && Math.abs(p.x) < W && ((p.x >= 0 && k < nLeaves) || (p.x < 0 && k > 0))));
+});
+
+function endDrag(e) {
+  if (!dragState) return;
+  const d = dragState; dragState = null;
+  const L = d.L; L.dragging = false;
+  canvas.classList.remove('grabbing');
+  const now = performance.now();
+  const h0 = d.hist[0];
+  const vel = (d.target - h0.t) / Math.max(1, now - h0.time) * 1000; // t / saniye
+  let complete;
+  if (!d.moved && now - d.time < 400) complete = true;           // tıklama = çevir
+  else if (d.dir > 0) complete = vel > 0.9 || (vel > -0.6 && d.target > 0.4);
+  else complete = vel < -0.9 || (vel < 0.6 && d.target < 0.6);
+  if (d.dir > 0) {
+    animateLeaf(L, complete ? 1 : 0);
+    if (complete) { k = L.i + 1; onSpreadChange(); }
+  } else {
+    animateLeaf(L, complete ? 0 : 1);
+    if (complete) { k = L.i; onSpreadChange(); }
+  }
+}
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+canvas.addEventListener('pointerleave', () => { if (hoverLeaf) { hoverLeaf.peelTarget = 0; hoverLeaf = null; } });
+
+/* ------------------------------------------------------------------ *
+ *  Kamera yerleşimi
+ * ------------------------------------------------------------------ */
+const camBase = new THREE.Vector3();
+function fitCamera() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  const fs = document.body.classList.contains('fs');
+  const topPad = fs ? 4 : 86, bottomPad = fs ? 4 : 26;
+  const usableH = Math.max(200, h - topPad - bottomPad);
+  const vFov = THREE.MathUtils.degToRad(camera.fov);
+  const needH = ((H + 0.055 * W) * (fs ? 1.0 : 1.04)) / (usableH / h);
+  const needW = ((2 * W + 0.08 * W) * (fs ? 1.0 : 1.03)) / camera.aspect;
+  const span = Math.max(needH, needW);
+  const dist = span / 2 / Math.tan(vFov / 2);
+  const tilt = 0; // tam karşıdan, düz görünüm
+  // görünür alanın merkezi: üst/alt boşluklara göre kaydır
+  const shiftY = ((bottomPad - topPad) / 2 / h) * span;
+  camBase.set(0, -Math.sin(tilt) * dist - shiftY, Math.cos(tilt) * dist);
+  camBase.lookY = -shiftY;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', fitCamera);
+document.addEventListener('fullscreenchange', () => {
+  document.body.classList.toggle('fs', !!document.fullscreenElement);
+  document.body.classList.remove('bar-on');
+  fitCamera();
+});
+let barTimer;
+addEventListener('pointermove', (e) => {
+  if (!document.body.classList.contains('fs')) return;
+  if (e.clientY < 90) {
+    document.body.classList.add('bar-on');
+    clearTimeout(barTimer);
+    barTimer = setTimeout(() => document.body.classList.remove('bar-on'), 2500);
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ *  Ana döngü
+ * ------------------------------------------------------------------ */
+const clock = new THREE.Clock();
+const camLook = new THREE.Vector3();
+const camPos = new THREE.Vector3();
+let par = new THREE.Vector2();
+
+function tick() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const now = performance.now();
+
+  if (pdf && leaves.length) {
+    // grup kaydırma (kapalıyken tek sayfa ortada)
+    const offT = k === 0 ? -W / 2 : (k === nLeaves ? W / 2 : 0);
+    offsetX += (offT - offsetX) * (1 - Math.exp(-dt * 4.5));
+    book.position.x = offsetX;
+    leftOpen += ((k > 0 ? 1 : 0) - leftOpen) * (1 - Math.exp(-dt * 6));
+    rightOpen += ((k < nLeaves ? 1 : 0) - rightOpen) * (1 - Math.exp(-dt * 6));
+
+    let shadowLeaf = null, shadowStrength = 0, shadowTip = 0;
+    let minRightIdle = Infinity, maxLeftIdle = -1;
+    const moving = [];
+
+    for (const L of leaves) {
+      // yön geçişi yumuşak
+      L.dirBlend += (L.dir - L.dirBlend) * (1 - Math.exp(-dt * 10));
+      if (Math.abs(L.dir - L.dirBlend) < 0.002) L.dirBlend = L.dir;
+      // animasyon
+      if (L.anim) {
+        const a = L.anim;
+        if (now >= a.start) {
+          const u = clamp((now - a.start) / a.dur, 0, 1);
+          L.t = a.from + (a.to - a.from) * ease(u);
+          if (u >= 1) { L.t = a.to; L.anim = null; }
+        }
+      }
+      if (L.dragging && dragState && dragState.L === L) {
+        L.t += (dragState.target - L.t) * (1 - Math.exp(-dt * 16));
+      }
+      // köşe önizlemesi (yaylı)
+      const sp = 220, dmp = 22;
+      const acc = (L.peelTarget - L.peel) * sp - L.peelV * dmp;
+      L.peelV += acc * dt; L.peel += L.peelV * dt;
+      if (Math.abs(L.peel) < 1e-4 && L.peelTarget === 0 && Math.abs(L.peelV) < 1e-3) { L.peel = 0; L.peelV = 0; }
+
+      L.skew += ((L.dragging ? 1 : 0) - L.skew) * (1 - Math.exp(-dt * 5));
+      if (L.skew < 1e-3 && !L.dragging) L.skew = 0;
+      const tEff = L.t;
+      const isMoving = L.dragging || L.anim || L.peel !== 0 || L.skew !== 0 || (tEff > 0 && tEff < 1);
+      L.tEff = tEff;
+      if (isMoving) moving.push(L);
+      else if (tEff === 0) minRightIdle = Math.min(minRightIdle, L.i);
+      else maxLeftIdle = Math.max(maxLeftIdle, L.i);
+      L.isMoving = isMoving;
+    }
+
+    for (const L of leaves) {
+      const visible = L.isMoving || L.i === minRightIdle || L.i === maxLeftIdle;
+      L.mesh.visible = visible;
+      if (!visible) continue;
+      L.mat.uniforms.uMoving.value = L.isMoving ? 1 : 0;
+      const key = L.tEff.toFixed(5) + '|' + L.grabV.toFixed(3) + '|' + L.dirBlend.toFixed(3) + '|' + L.peel.toFixed(4) + '|' + L.skew.toFixed(3);
+      if (key !== L.lastShape) {
+        L.lastShape = key;
+        const tip = shapeLeaf(L, L.tEff);
+        L.tipX = tip;
+      }
+      if (L.isMoving) {
+        const st = Math.sin(Math.PI * L.tEff);
+        if (st > shadowStrength) { shadowStrength = st; shadowLeaf = L; shadowTip = L.tipX; }
+      }
+    }
+    shared.uShadowAmt.value = shadowStrength * 0.5;
+    shared.uShadowTip.value = shadowTip;
+
+    // blok kalınlıkları
+    let rightCount = 0, leftCount = 0;
+    for (const L of leaves) { if (L.tEff >= 0.5) leftCount++; else rightCount++; }
+    const rTarget = Math.max(0, (rightCount - 1)) * EPS;
+    const lTarget = Math.max(0, (leftCount - 1)) * EPS;
+    stackR += (rTarget - stackR) * (1 - Math.exp(-dt * 6));
+    stackL += (lTarget - stackL) * (1 - Math.exp(-dt * 6));
+    if (blocks.r) {
+      // sağ blok: üst yüzü en üstteki boştaki sağ yaprağın biraz altında
+      const rTop = minRightIdle < Infinity ? zR(minRightIdle) : 0;
+      const lTop = maxLeftIdle >= 0 ? zL(maxLeftIdle) : 0;
+      blocks.r.scale.set(rightOpen, 1, Math.max(0.0001, rTop - EPS * 0.4));
+      blocks.r.visible = rTop > EPS && rightOpen > 0.01;
+      blocks.l.scale.set(leftOpen, 1, Math.max(0.0001, lTop - EPS * 0.4));
+      blocks.l.visible = lTop > EPS && leftOpen > 0.01;
+      blocks.cr.scale.x = Math.max(0.0001, rightOpen);
+      blocks.cl.scale.x = Math.max(0.0001, leftOpen);
+      blocks.cr.visible = rightOpen > 0.01; blocks.cl.visible = leftOpen > 0.01;
+      const openW = W * (leftOpen + rightOpen);
+      blocks.shadow.scale.set(openW * 1.35 + 0.2, H * 1.3, 1);
+      blocks.shadow.position.x = W * (rightOpen - leftOpen) / 2;
+    }
+  }
+
+  // kamera: hafif paralaks
+  par.x += (pointerNdc.x - par.x) * (1 - Math.exp(-dt * 2.5));
+  par.y += (pointerNdc.y - par.y) * (1 - Math.exp(-dt * 2.5));
+  const dist = camBase.length() || 5;
+  const strength = 0; // paralaks kapalı
+  camPos.set(camBase.x + par.x * dist * 0.035 * strength, camBase.y + par.y * dist * 0.025 * strength, camBase.z);
+  camera.position.copy(camPos);
+  camLook.set(0, camBase.lookY || 0, 0);
+  camera.lookAt(camLook);
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+fitCamera();
+requestAnimationFrame(tick);
+
+/* ------------------------------------------------------------------ *
+ *  Dosya alma: sürükle-bırak ve seçici
+ * ------------------------------------------------------------------ */
+function handleFile(f) {
+  if (!f) return;
+  if (!(f.type === 'application/pdf' || /\.pdf$/i.test(f.name))) {
+    $('drop').classList.remove('hidden');
+    $('err').textContent = 'Lütfen bir PDF dosyası bırak.';
+    return;
+  }
+  f.arrayBuffer().then((buf) => openPdf(new Uint8Array(buf), f.name));
+}
+let dragDepth = 0;
+addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; document.body.classList.add('dragover'); if (pdf) $('drop').classList.remove('hidden'); });
+addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) { document.body.classList.remove('dragover'); if (pdf) $('drop').classList.add('hidden'); } });
+addEventListener('drop', (e) => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover');
+  handleFile(e.dataTransfer.files[0]);
+});
+$('pick').addEventListener('click', () => $('file').click());
+$('btnOpen').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', (e) => { handleFile(e.target.files[0]); e.target.value = ''; });
+
+$('btnNext').addEventListener('click', next);
+$('btnPrev').addEventListener('click', prev);
+$('btnFirst').addEventListener('click', () => goTo(0));
+$('btnLast').addEventListener('click', () => goTo(nLeaves));
+function toggleFull() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.();
+}
+$('btnFull').addEventListener('click', toggleFull);
+
+addEventListener('keydown', (e) => {
+  if (!pdf || e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); next(); }
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); prev(); }
+  else if (e.key === 'Home') goTo(0);
+  else if (e.key === 'End') goTo(nLeaves);
+  else if (e.key === 'f' || e.key === 'F') toggleFull();
+});
+
+</script>
+</body>
+</html>
